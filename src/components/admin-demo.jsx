@@ -5,6 +5,7 @@ import { initialVehicles } from '@/data/vehicles';
 import { siteConfig } from '@/data/site';
 import { STORAGE_KEYS, readStoredList, writeStored } from '@/lib/demo-storage';
 import StyledSelect from './styled-select';
+import { createClient } from '@/utils/supabase/client';
 
 const tabs = [
   ['resumen', 'Resumen'], ['vehiculos', 'Vehículos'], ['consultas', 'Consultas'], ['tasaciones', 'Tasaciones'], ['configuracion', 'Configuración'],
@@ -19,10 +20,12 @@ function makeSlug(value) {
   return value.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
 }
 
-export default function AdminDemo() {
-  const [authenticated, setAuthenticated] = useState(false);
+export default function AdminDemo({ initialAuthenticated = false, displayName = '' }) {
+  const [authenticated, setAuthenticated] = useState(initialAuthenticated);
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loginError, setLoginError] = useState('');
+  const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [tab, setTab] = useState('resumen');
   const [vehicles, setVehicles] = useState(initialVehicles);
   const [inquiries, setInquiries] = useState([]);
@@ -67,14 +70,73 @@ export default function AdminDemo() {
     event.preventDefault(); writeStored(STORAGE_KEYS.settings, settings); notify('Configuración demo guardada en este navegador.');
   }
 
-  function handleLogin(event) {
+  async function handleLogin(event) {
     event.preventDefault();
-    if (password === '1234') {
-      setAuthenticated(true);
-      setLoginError('');
-      return;
+    setIsLoggingIn(true);
+    setLoginError('');
+
+    let supabase;
+
+    try {
+      supabase = createClient();
+
+      const { data, error: authError } = await supabase.auth.signInWithPassword({
+        email: email.trim(),
+        password,
+      });
+
+      if (authError || !data.user) {
+        setLoginError('El correo electrónico o la contraseña no son correctos.');
+        return;
+      }
+
+      // El inicio de sesión no alcanza por sí solo: comprobamos el perfil admin.
+      const { data: profile, error: profileError } = await supabase
+        .from('admin_profiles')
+        .select('display_name, role')
+        .eq('user_id', data.user.id)
+        .maybeSingle();
+
+      if (profileError) {
+        await supabase.auth.signOut();
+        setLoginError(
+          'No pudimos verificar los permisos de esta cuenta. Revisá la conexión y los permisos de admin_profiles.'
+        );
+        return;
+      }
+
+      if (!profile || profile.role !== 'admin') {
+        await supabase.auth.signOut();
+        setLoginError('Esta cuenta no tiene permisos de administrador.');
+        return;
+      }
+
+      // La página vuelve a cargar y valida la sesión también desde el servidor.
+      window.location.assign('/administracion');
+    } catch {
+      if (supabase) {
+        await supabase.auth.signOut();
+      }
+      setLoginError('Ocurrió un error al iniciar sesión. Intentá nuevamente.');
+    } finally {
+      setIsLoggingIn(false);
     }
-    setLoginError('La contraseña ingresada no es correcta.');
+  }
+
+  async function handleLogout() {
+    try {
+      const supabase = createClient();
+      const { error } = await supabase.auth.signOut();
+
+      if (error) {
+        notify('No se pudo cerrar la sesión. Intentá nuevamente.');
+        return;
+      }
+
+      window.location.assign('/administracion');
+    } catch {
+      notify('Ocurrió un error al cerrar la sesión.');
+    }
   }
 
   if (!authenticated) {
@@ -84,11 +146,40 @@ export default function AdminDemo() {
           <img className="admin-login-logo" src={siteConfig.logoPath} alt="Logo de Viza Automotores" onError={(event) => { event.currentTarget.style.display = 'none'; }} />
           <span className="admin-login-eyebrow">ÁREA PRIVADA</span>
           <h1>Administración</h1>
-          <p>Ingresá la contraseña para acceder al panel de Viza Automotores.</p>
-          <label className="field admin-login-field"><span>Contraseña</span><input type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="Ingresá tu contraseña" required /></label>
+          <p>Ingresá con el correo electrónico y la contraseña de tu cuenta administradora.</p>
+          <label className="field admin-login-field">
+            <span>Correo electrónico</span>
+            <input
+              type="email"
+              autoComplete="username"
+              autoCapitalize="none"
+              spellCheck={false}
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+              placeholder="Ingresá tu correo electrónico"
+              required
+            />
+          </label>
+          <label className="field admin-login-field">
+            <span>Contraseña</span>
+            <input
+              type="password"
+              autoComplete="current-password"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              placeholder="Ingresá tu contraseña"
+              required
+            />
+          </label>
           {loginError && <p className="admin-login-error" role="alert">{loginError}</p>}
-          <button className="button button-primary button-wide" type="submit">Ingresar al panel <span>↗</span></button>
-          <small className="admin-login-demo-note">Contraseña temporal de demostración: <strong>1234</strong></small>
+          <button
+            className="button button-primary button-wide"
+            type="submit"
+            disabled={isLoggingIn}
+          >
+            {isLoggingIn ? 'Verificando acceso...' : 'Ingresar al panel'}
+            <span>↗</span>
+          </button>
           <a className="admin-login-back" href="/">← Volver al sitio</a>
         </form>
       </div>
@@ -101,11 +192,19 @@ export default function AdminDemo() {
         <a href="/" className="admin-brand"><img className="admin-logo-image" src={siteConfig.logoPath} alt="Logo de Viza Automotores" onError={(event) => { event.currentTarget.style.display = 'none'; }} /><span><strong>ADMINISTRACIÓN</strong><small>VIZA AUTOMOTORES</small></span></a>
         <div className="admin-nav-label">GESTIÓN</div>
         {tabs.map(([id, label]) => <button key={id} type="button" className={tab === id ? 'admin-nav-item active' : 'admin-nav-item'} onClick={() => { setTab(id); setEditing(null); }}><span>{({ resumen: '◫', vehiculos: '▤', consultas: '✉', tasaciones: '⌂', configuracion: '⚙' })[id]}</span>{label}</button>)}
-        <div className="admin-sidebar-bottom"><a href="/" className="admin-nav-item">↗ Ver sitio web</a><span>Viza Automotores · Demo</span></div>
+        <div className="admin-sidebar-bottom"><a href="/" className="admin-nav-item">↗ Ver sitio web</a><span>Sesión: {displayName || 'Administrador'}</span></div>
       </aside>
       <main className="admin-main">
-        <header className="admin-topbar"><div><small>PANEL DE CONTROL</small><h1>{tabs.find(([id]) => id === tab)?.[1]}</h1></div><span className="demo-user"><i /> Modo demostración</span></header>
-        <div className="admin-warning"><strong>Importante:</strong> esta es una demostración local. Los cambios se guardan únicamente en este navegador; todavía no hay inicio de sesión, permisos ni conexión con Supabase. No publicar como panel de producción.</div>
+        <header className="admin-topbar">
+          <div><small>PANEL DE CONTROL</small><h1>{tabs.find(([id]) => id === tab)?.[1]}</h1></div>
+          <div className="demo-user">
+            <i /> {displayName || 'Administrador'}
+            <button type="button" className="text-action" onClick={handleLogout}>
+              Cerrar sesión
+            </button>
+          </div>
+        </header>
+        <div className="admin-warning"><strong>Autenticación activa:</strong> el acceso al panel se valida con Supabase Auth y el perfil administrador. El inventario, las consultas, las tasaciones y la configuración todavía usan datos locales de demostración y aún no se sincronizan con la base de datos.</div>
         {savedMessage && <div className="admin-toast" role="status">✓ {savedMessage}</div>}
 
         {tab === 'resumen' && <>
