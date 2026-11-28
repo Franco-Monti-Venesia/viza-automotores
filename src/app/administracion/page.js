@@ -1,7 +1,45 @@
 import AdminDemo from '@/components/admin-demo';
+import { createClient } from '@/utils/supabase/server';
 
-export const metadata = { title: 'Administración | Demo local', robots: { index: false, follow: false } };
+export const metadata = {
+  title: 'Administración | Viza Automotores',
+  robots: { index: false, follow: false },
+};
 
-export default function AdministrationPage() {
-  return <div className="admin-page"><AdminDemo /></div>;
+// La página consulta cookies y permisos en cada solicitud.
+// Evitamos que Next.js reutilice una respuesta entre usuarios.
+export const dynamic = 'force-dynamic';
+
+export default async function AdministrationPage() {
+  const supabase = await createClient();
+
+  const {
+    data: { claims },
+    error: claimsError,
+  } = await supabase.auth.getClaims();
+
+  let initialAuthenticated = false;
+  let displayName = '';
+
+  if (!claimsError && claims?.sub) {
+    const { data: profile, error: profileError } = await supabase
+      .from('admin_profiles')
+      .select('display_name, role')
+      .eq('user_id', claims.sub)
+      .maybeSingle();
+
+    if (!profileError && profile?.role === 'admin') {
+      initialAuthenticated = true;
+      displayName = profile.display_name?.trim() || 'Administrador';
+    }
+  }
+
+  return (
+    <div className="admin-page">
+      <AdminDemo
+        initialAuthenticated={initialAuthenticated}
+        displayName={displayName}
+      />
+    </div>
+  );
 }
