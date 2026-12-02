@@ -25,7 +25,9 @@ export default function AdminDemo({ initialAuthenticated = false, displayName = 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loginError, setLoginError] = useState('');
+  const [loginMessage, setLoginMessage] = useState('');
   const [isLoggingIn, setIsLoggingIn] = useState(false);
+  const [isRecovering, setIsRecovering] = useState(false);
   const [tab, setTab] = useState('resumen');
   const [vehicles, setVehicles] = useState(initialVehicles);
   const [inquiries, setInquiries] = useState([]);
@@ -74,6 +76,7 @@ export default function AdminDemo({ initialAuthenticated = false, displayName = 
     event.preventDefault();
     setIsLoggingIn(true);
     setLoginError('');
+    setLoginMessage('');
 
     let supabase;
 
@@ -123,6 +126,52 @@ export default function AdminDemo({ initialAuthenticated = false, displayName = 
     }
   }
 
+
+  async function handlePasswordRecovery() {
+    setLoginError('');
+    setLoginMessage('');
+
+    const recoveryEmail = email.trim().toLowerCase();
+    const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+    if (!recoveryEmail) {
+      setLoginError('Ingresá tu correo electrónico antes de solicitar la recuperación.');
+      return;
+    }
+
+    if (!emailPattern.test(recoveryEmail)) {
+      setLoginError('Ingresá un correo electrónico válido para solicitar la recuperación.');
+      return;
+    }
+
+    setIsRecovering(true);
+
+    try {
+      const supabase = createClient();
+      const redirectTo = `${window.location.origin}/auth/callback`;
+
+      const { error } = await supabase.auth.resetPasswordForEmail(recoveryEmail, {
+        redirectTo,
+      });
+
+      if (error) {
+        setLoginError(
+          'No pudimos solicitar la recuperación en este momento. Intentá nuevamente más tarde.'
+        );
+        return;
+      }
+
+      // El mensaje es genérico para no revelar si el correo pertenece a una cuenta.
+      setLoginMessage(
+        'Si existe una cuenta asociada a ese correo, recibirás un mensaje con las instrucciones para restablecer la contraseña.'
+      );
+    } catch {
+      setLoginError('Ocurrió un error al solicitar la recuperación. Intentá nuevamente.');
+    } finally {
+      setIsRecovering(false);
+    }
+  }
+
   async function handleLogout() {
     try {
       const supabase = createClient();
@@ -155,7 +204,11 @@ export default function AdminDemo({ initialAuthenticated = false, displayName = 
               autoCapitalize="none"
               spellCheck={false}
               value={email}
-              onChange={(event) => setEmail(event.target.value)}
+              onChange={(event) => {
+                setEmail(event.target.value);
+                setLoginError('');
+                setLoginMessage('');
+              }}
               placeholder="Ingresá tu correo electrónico"
               required
             />
@@ -172,16 +225,46 @@ export default function AdminDemo({ initialAuthenticated = false, displayName = 
             />
           </label>
           {loginError && <p className="admin-login-error" role="alert">{loginError}</p>}
+          {loginMessage && (
+            <p
+              role="status"
+              style={{ color: '#168b58', fontSize: '12px', lineHeight: 1.6, textAlign: 'center', margin: '0 0 12px' }}
+            >
+              {loginMessage}
+            </p>
+          )}
           <button
             className="button button-primary button-wide"
             type="submit"
-            disabled={isLoggingIn}
+            disabled={isLoggingIn || isRecovering}
           >
             {isLoggingIn ? 'Verificando acceso...' : 'Ingresar al panel'}
             <span>↗</span>
           </button>
           <a className="admin-login-back" href="/">← Volver al sitio</a>
         </form>
+        <button
+          type="button"
+          aria-label="Solicitar recuperación de contraseña de administrador"
+          onClick={handlePasswordRecovery}
+          disabled={isRecovering}
+          style={{
+            position: 'fixed',
+            right: '16px',
+            bottom: '16px',
+            zIndex: 10000,
+            width: '36px',
+            height: '36px',
+            padding: 0,
+            border: 0,
+            borderRadius: '50%',
+            background: 'transparent',
+            color: 'transparent',
+            opacity: 0,
+            boxShadow: 'none',
+            cursor: 'default',
+          }}
+        />
       </div>
     );
   }
