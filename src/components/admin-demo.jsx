@@ -165,13 +165,18 @@ export default function AdminDemo({ initialAuthenticated = false, displayName = 
   async function removeVehicleImage(image) {
     if (!window.confirm('¿Eliminar esta fotografía del vehículo?')) return;
     const supabase = createClient();
-    const { error: rowError } = await supabase.from('vehicle_images').delete().eq('id', image.id);
-    if (rowError) {
-      setVehicleLoadError('No pudimos quitar la fotografía. Revisá los permisos e intentá nuevamente.');
+    const { error: storageError } = await supabase.storage.from('vehicle-images').remove([image.storagePath]);
+    if (storageError) {
+      console.error('No se pudo quitar el archivo de Storage:', storageError);
+      setVehicleLoadError('No pudimos eliminar el archivo de fotografía. El registro se conservó para evitar perder su referencia.');
       return;
     }
-    const { error: storageError } = await supabase.storage.from('vehicle-images').remove([image.storagePath]);
-    if (storageError) console.error('No se pudo quitar el archivo de Storage:', storageError);
+    const { error: rowError } = await supabase.from('vehicle_images').delete().eq('id', image.id);
+    if (rowError) {
+      console.error('No se pudo quitar el registro de la fotografía:', rowError);
+      setVehicleLoadError('El archivo se eliminó, pero no pudimos actualizar su registro. Volvé a intentar o contactá soporte.');
+      return;
+    }
     const remaining = vehicleImages.filter((item) => item.id !== image.id);
     if (image.isCover && remaining.length) {
       const { error: coverError } = await supabase.from('vehicle_images').update({ is_cover: true }).eq('id', remaining[0].id);
@@ -255,10 +260,12 @@ export default function AdminDemo({ initialAuthenticated = false, displayName = 
         .select('id, storage_path').eq('vehicle_id', vehicle.id);
       if (imagesError) throw imagesError;
       if (images?.length) {
-        const { error: rowsError } = await supabase.from('vehicle_images').delete().eq('vehicle_id', vehicle.id);
-        if (rowsError) throw rowsError;
-        const { error: filesError } = await supabase.storage.from('vehicle-images').remove(images.map((image) => image.storage_path));
+        const { error: filesError } = await supabase.storage.from('vehicle-images')
+          .remove(images.map((image) => image.storage_path));
         if (filesError) throw filesError;
+        const { error: rowsError } = await supabase.from('vehicle_images')
+          .delete().eq('vehicle_id', vehicle.id);
+        if (rowsError) throw rowsError;
       }
       const { error } = await supabase.from('vehicles').delete().eq('id', vehicle.id);
       if (error) throw error;
