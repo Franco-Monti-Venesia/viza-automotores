@@ -1185,3 +1185,39 @@ html { scrollbar-color: #c6c9ce #f1f2f3; scrollbar-width: thin; }
   .hero-emblem-body { animation: none; }
   .styled-select-menu { animation: none; }
 }
+
+
+/* Administrador: carga y administración de fotografías de vehículos */
+.admin-photo-manager {
+  margin: 24px 0;
+  padding: 18px;
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  background: #fafbfc;
+}
+.admin-photo-manager-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+.admin-photo-manager-heading h4 { margin: 0 0 5px; color: #252a32; font-size: 14px; }
+.admin-photo-manager-heading p, .admin-photo-empty { margin: 0; color: #777f8a; font-size: 11px; line-height: 1.6; }
+.admin-photo-picker { position: relative; overflow: hidden; cursor: pointer; }
+.admin-photo-picker input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.admin-photo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(115px, 1fr)); gap: 11px; margin-top: 18px; }
+.admin-photo-item { position: relative; overflow: hidden; aspect-ratio: 4 / 3; border: 1px solid #e0e3e8; border-radius: 9px; background: #eef0f3; }
+.admin-photo-item img { width: 100%; height: 100%; display: block; object-fit: cover; }
+.admin-photo-item > button { position: absolute; top: 6px; right: 6px; display: grid; place-items: center; width: 25px; height: 25px; padding: 0; border: 0; border-radius: 50%; background: rgba(25,29,35,.82); color: #fff; font-size: 19px; cursor: pointer; }
+.admin-photo-cover { position: absolute; left: 6px; bottom: 6px; padding: 4px 7px; border-radius: 5px; background: #d72d3b; color: #fff; font-size: 9px; font-weight: 800; }
+.admin-pending-files { display: grid; gap: 7px; margin-top: 15px; padding-top: 13px; border-top: 1px solid #e5e7eb; color: #454b55; font-size: 11px; }
+.admin-pending-files > div { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.admin-pending-files > div span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.admin-photo-empty { margin-top: 15px; padding: 16px; border: 1px dashed #d9dde3; border-radius: 8px; text-align: center; }
+@media (max-width: 600px) {
+  .admin-photo-manager { padding: 13px; }
+  .admin-photo-manager-heading { align-items: stretch; flex-direction: column; }
+  .admin-photo-picker { width: fit-content; }
+  .admin-photo-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
