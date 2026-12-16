@@ -1,34 +1,18 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
-import { getVehicleImage, formatKilometers } from '@/data/vehicles';
+import { useState } from 'react';
+import { formatKilometers } from '@/data/vehicles';
 
 function Chevron({ direction = 'right' }) {
   return <svg viewBox="0 0 24 24" aria-hidden="true" className={`chevron-icon chevron-${direction}`}><path d="m9 5 7 7-7 7" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" /></svg>;
 }
 
 export default function VehicleCard({ vehicle }) {
-  const [images, setImages] = useState([getVehicleImage(vehicle)]);
+  const images = vehicle.images?.length
+    ? vehicle.images.map((image) => image.url)
+    : ['/images/placeholders/vehicle-placeholder.svg'];
   const [active, setActive] = useState(0);
-
-  useEffect(() => {
-    let cancelled = false;
-    const imageCount = Math.max(1, Number(vehicle.imageCount) || 8);
-    const candidates = Array.from({ length: imageCount }, (_, index) => getVehicleImage(vehicle, index + 1));
-    Promise.all(candidates.map((src) => new Promise((resolve) => {
-      const image = new window.Image();
-      image.onload = () => resolve(src);
-      image.onerror = () => resolve(null);
-      image.src = src;
-    }))).then((loaded) => {
-      if (!cancelled) {
-        const available = loaded.filter(Boolean);
-        if (available.length) setImages(available);
-      }
-    });
-    return () => { cancelled = true; };
-  }, [vehicle]);
 
   const statusClass = vehicle.status === 'Disponible' ? 'available' : vehicle.status === 'Reservado' ? 'reserved' : 'sold';
   const specs = [

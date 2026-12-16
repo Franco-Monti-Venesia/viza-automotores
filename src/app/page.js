@@ -7,6 +7,7 @@ import BrandsMarquee from '@/components/brands-marquee';
 import ReviewsSection from '@/components/reviews-section';
 import GoogleMap from '@/components/google-map';
 import { siteConfig, whatsappUrl } from '@/data/site';
+import { getPublicVehicles } from '@/lib/vehicles-public';
 
 export const metadata = {
   title: 'Autos y camionetas en Cruz Alta, Córdoba',
@@ -20,14 +21,15 @@ const services = [
   ['04', 'Atención personalizada', 'Te acompañamos para que puedas resolver tus dudas y avanzar con confianza.'],
 ];
 
-export default function HomePage() {
+export default async function HomePage() {
+  const vehicles = await getPublicVehicles();
   return (
     <>
       <Hero />
       <section className="section section-featured">
         <div className="container">
           <div className="section-topline"><SectionHeading eyebrow="STOCK SELECCIONADO" title="Encontrá tu próximo vehículo." description="Conocé algunas de las opciones disponibles en Viza Automotores." /><Link className="text-link" href="/vehiculos">Ver todo el catálogo <span>↗</span></Link></div>
-          <VehicleGrid featuredOnly limit={3} />
+          <VehicleGrid vehicles={vehicles} featuredOnly limit={3} />
         </div>
       </section>
 
