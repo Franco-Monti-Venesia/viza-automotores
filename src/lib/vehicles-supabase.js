@@ -32,7 +32,7 @@ export function mapVehicleFromSupabase(row, supabase) {
 
   const images = Array.isArray(row.vehicle_images) && supabase
     ? [...row.vehicle_images]
-        .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0))
+        .sort((a, b) => Number(Boolean(b.is_cover)) - Number(Boolean(a.is_cover)) || (a.sort_order ?? 0) - (b.sort_order ?? 0))
         .map((image) => mapVehicleImageFromSupabase(image, supabase))
     : [];
 
