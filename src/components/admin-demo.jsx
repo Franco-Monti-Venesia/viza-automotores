@@ -33,6 +33,8 @@ export default function AdminDemo({ initialAuthenticated = false, displayName = 
   const [isLoadingVehicles, setIsLoadingVehicles] = useState(true);
   const [isSavingVehicle, setIsSavingVehicle] = useState(false);
   const [vehicleLoadError, setVehicleLoadError] = useState('');
+  const [vehicleImages, setVehicleImages] = useState([]);
+  const [pendingImageFiles, setPendingImageFiles] = useState([]);
   const [inquiries, setInquiries] = useState([]);
   const [appraisals, setAppraisals] = useState([]);
   const [settings, setSettings] = useState({ agencyName: 'Viza Automotores', phone: '3467 439967', accent: '#d72d3b', theme: 'claro' });
@@ -63,11 +65,11 @@ export default function AdminDemo({ initialAuthenticated = false, displayName = 
         const supabase = createClient();
         const { data, error } = await supabase
           .from('vehicles')
-          .select('*')
+          .select('*, vehicle_images(*)')
           .order('created_at', { ascending: false });
 
         if (error) throw error;
-        if (!cancelled) setVehicles((data || []).map(mapVehicleFromSupabase));
+        if (!cancelled) setVehicles((data || []).map((row) => mapVehicleFromSupabase(row, supabase)));
       } catch (error) {
         console.error('Error al cargar vehículos desde Supabase:', error);
         if (!cancelled) {
@@ -84,16 +86,87 @@ export default function AdminDemo({ initialAuthenticated = false, displayName = 
 
   const available = useMemo(() => vehicles.filter((v) => v.status === 'Disponible').length, [vehicles]);
   function notify(message) { setSavedMessage(message); window.setTimeout(() => setSavedMessage(''), 2800); }
-  function openNew() { setEditing('new'); setForm({ ...blankVehicle }); }
-  function openEdit(vehicle) { setEditing(vehicle.id); setForm({ ...vehicle, highlights: vehicle.highlights || [] }); }
+  function openNew() {
+    setEditing('new');
+    setForm({ ...blankVehicle });
+    setVehicleImages([]);
+    setPendingImageFiles([]);
+  }
+
+  function openEdit(vehicle) {
+    setEditing(vehicle.id);
+    setForm({ ...vehicle, highlights: vehicle.highlights || [] });
+    setVehicleImages(vehicle.images || []);
+    setPendingImageFiles([]);
+  }
+
+  function handleImageSelection(event) {
+    const selected = Array.from(event.target.files || []);
+    const valid = [];
+    const rejected = [];
+    selected.forEach((file) => {
+      if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) rejected.push(file.name + ': formato no compatible');
+      else if (file.size > 10 * 1024 * 1024) rejected.push(file.name + ': supera los 10 MB permitidos por archivo');
+      else valid.push(file);
+    });
+    setVehicleLoadError(rejected.join('. '));
+    setPendingImageFiles((current) => [...current, ...valid]);
+    event.target.value = '';
+  }
+
+  async function uploadPendingImages(vehicleId, supabase) {
+    const uploaded = [];
+    for (let index = 0; index < pendingImageFiles.length; index += 1) {
+      const file = pendingImageFiles[index];
+      const safeName = file.name.normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').replace(/[^a-zA-Z0-9._-]/g, '-');
+      const storagePath = vehicleId + '/' + crypto.randomUUID() + '-' + safeName;
+      const { error: uploadError } = await supabase.storage.from('vehicle-images')
+        .upload(storagePath, file, { contentType: file.type, upsert: false });
+      if (uploadError) throw uploadError;
+
+      const { data, error: insertError } = await supabase.from('vehicle_images').insert({
+        vehicle_id: vehicleId,
+        storage_path: storagePath,
+        alt_text: (form.brand + ' ' + form.model + ' ' + (form.version || '')).trim(),
+        sort_order: vehicleImages.length + index,
+        is_cover: vehicleImages.length === 0 && index === 0,
+        mime_type: file.type,
+        file_size: file.size,
+      }).select('*').single();
+
+      if (insertError) {
+        await supabase.storage.from('vehicle-images').remove([storagePath]);
+        throw insertError;
+      }
+      uploaded.push(data);
+    }
+    return uploaded;
+  }
+
+  async function removeVehicleImage(image) {
+    if (!window.confirm('¿Eliminar esta fotografía del vehículo?')) return;
+    const supabase = createClient();
+    const { error: rowError } = await supabase.from('vehicle_images').delete().eq('id', image.id);
+    if (rowError) {
+      setVehicleLoadError('No pudimos quitar la fotografía. Revisá los permisos e intentá nuevamente.');
+      return;
+    }
+    const { error: storageError } = await supabase.storage.from('vehicle-images').remove([image.storagePath]);
+    if (storageError) console.error('No se pudo quitar el archivo de Storage:', storageError);
+    const remaining = vehicleImages.filter((item) => item.id !== image.id);
+    if (image.isCover && remaining.length) {
+      const { error: coverError } = await supabase.from('vehicle_images').update({ is_cover: true }).eq('id', remaining[0].id);
+      if (!coverError) remaining[0].isCover = true;
+    }
+    setVehicleImages(remaining);
+    notify('Fotografía eliminada.');
+  }
 
   async function saveVehicle(event) {
     event.preventDefault();
     setVehicleLoadError('');
-
     const title = `${form.brand.trim()} ${form.model.trim()} ${form.version.trim()}`.trim();
     if (!form.brand.trim() || !form.model.trim() || !form.year) return;
-
     const slug = form.slug?.trim() || makeSlug(title + ' ' + form.year);
     const nextVehicle = {
       ...form,
@@ -103,35 +176,51 @@ export default function AdminDemo({ initialAuthenticated = false, displayName = 
       year: Number(form.year),
       kilometers: form.kilometers === '' ? null : Number(form.kilometers),
       highlights: (Array.isArray(form.highlights) ? form.highlights : String(form.highlights || '').split('\\n'))
-        .map((item) => String(item).trim())
-        .filter(Boolean),
+        .map((item) => String(item).trim()).filter(Boolean),
     };
-
-    const payload = mapVehicleToSupabase(nextVehicle);
     setIsSavingVehicle(true);
-
     try {
       const supabase = createClient();
       const query = editing === 'new'
-        ? supabase.from('vehicles').insert(payload)
-        : supabase.from('vehicles').update(payload).eq('id', editing);
-
-      const { data, error } = await query.select('*').single();
+        ? supabase.from('vehicles').insert(mapVehicleToSupabase(nextVehicle))
+        : supabase.from('vehicles').update(mapVehicleToSupabase(nextVehicle)).eq('id', editing);
+      const { data, error } = await query.select('*, vehicle_images(*)').single();
       if (error) throw error;
-
-      const savedVehicle = mapVehicleFromSupabase(data);
+      const savedVehicle = mapVehicleFromSupabase(data, supabase);
       setVehicles((current) => editing === 'new'
         ? [savedVehicle, ...current]
         : current.map((vehicle) => vehicle.id === editing ? savedVehicle : vehicle));
+      setEditing(savedVehicle.id);
+      setForm((current) => ({ ...current, id: savedVehicle.id }));
+      setVehicleImages(savedVehicle.images || []);
+
+      if (pendingImageFiles.length) {
+        const newRows = await uploadPendingImages(savedVehicle.id, supabase);
+        const refreshed = await supabase.from('vehicle_images').select('*')
+          .eq('vehicle_id', savedVehicle.id).order('sort_order', { ascending: true });
+        if (refreshed.error) throw refreshed.error;
+        const mappedImages = (refreshed.data || []).map((row) => {
+          const { data: publicData } = supabase.storage.from('vehicle-images').getPublicUrl(row.storage_path);
+          return {
+            id: row.id, storagePath: row.storage_path, url: publicData.publicUrl,
+            altText: row.alt_text || '', sortOrder: row.sort_order, isCover: row.is_cover,
+          };
+        });
+        setVehicleImages(mappedImages);
+        setVehicles((current) => current.map((vehicle) => vehicle.id === savedVehicle.id ? { ...vehicle, images: mappedImages } : vehicle));
+        setPendingImageFiles([]);
+        notify('Vehículo guardado y ' + newRows.length + ' fotografía(s) subida(s).');
+      } else {
+        notify(editing === 'new' ? 'Vehículo creado correctamente en Supabase.' : 'Vehículo actualizado correctamente en Supabase.');
+      }
       setEditing(null);
-      notify(editing === 'new' ? 'Vehículo creado correctamente en Supabase.' : 'Vehículo actualizado correctamente en Supabase.');
     } catch (error) {
-      console.error('Error al guardar vehículo en Supabase:', error);
+      console.error('Error al guardar vehículo o subir fotografías:', error);
       const message = error?.code === '23505'
-        ? 'Ya existe un vehículo con ese identificador (slug). Cambiá el modelo, año o slug.'
+        ? 'Ya existe un vehículo con ese slug o una fotografía principal duplicada.'
         : error?.code === '42501'
-          ? 'Supabase rechazó la operación. Verificá que tu usuario tenga permisos de administrador.'
-          : 'No pudimos guardar el vehículo. Revisá los datos e intentá nuevamente.';
+          ? 'Supabase rechazó la operación. Verificá los permisos de administrador.'
+          : 'No pudimos guardar el vehículo o sus fotografías. Revisá los datos y los permisos.';
       setVehicleLoadError(message);
     } finally {
       setIsSavingVehicle(false);
@@ -139,19 +228,26 @@ export default function AdminDemo({ initialAuthenticated = false, displayName = 
   }
 
   async function deleteVehicle(vehicle) {
-    if (!window.confirm(`¿Eliminar ${vehicle.title}? Esta acción quitará el registro del inventario.`)) return;
-
+    if (!window.confirm(`¿Eliminar ${vehicle.title} y todas sus fotografías? Esta acción no se puede deshacer.`)) return;
     setVehicleLoadError('');
     try {
       const supabase = createClient();
+      const { data: images, error: imagesError } = await supabase.from('vehicle_images')
+        .select('id, storage_path').eq('vehicle_id', vehicle.id);
+      if (imagesError) throw imagesError;
+      if (images?.length) {
+        const { error: rowsError } = await supabase.from('vehicle_images').delete().eq('vehicle_id', vehicle.id);
+        if (rowsError) throw rowsError;
+        const { error: filesError } = await supabase.storage.from('vehicle-images').remove(images.map((image) => image.storage_path));
+        if (filesError) throw filesError;
+      }
       const { error } = await supabase.from('vehicles').delete().eq('id', vehicle.id);
       if (error) throw error;
-
       setVehicles((current) => current.filter((item) => item.id !== vehicle.id));
-      notify('Vehículo eliminado de Supabase.');
+      notify('Vehículo y fotografías eliminados de Supabase.');
     } catch (error) {
-      console.error('Error al eliminar vehículo de Supabase:', error);
-      setVehicleLoadError('No pudimos eliminar el vehículo. Revisá los permisos e intentá nuevamente.');
+      console.error('Error al eliminar vehículo:', error);
+      setVehicleLoadError('No pudimos eliminar el vehículo y sus fotografías. Revisá los permisos e intentá nuevamente.');
     }
   }
 
@@ -415,6 +511,25 @@ export default function AdminDemo({ initialAuthenticated = false, displayName = 
               <label className="field field-full"><span>Descripción</span><textarea rows={3} value={form.shortDescription || ''} onChange={(e) => setForm({ ...form, shortDescription: e.target.value })} /></label>
               <label className="field field-full"><span>Equipamiento, destacados y observaciones (uno por línea)</span><textarea rows={5} value={(form.highlights || []).join('\n')} onChange={(e) => setForm({ ...form, highlights: e.target.value.split('\n') })} placeholder={'Ej. Techo solar\nButacas calefaccionadas\nCámara de estacionamiento'} /></label>
             </div>
+            <section className="admin-photo-manager">
+              <div className="admin-photo-manager-heading">
+                <div><h4>Fotografías del vehículo</h4><p>Seleccioná una o varias imágenes. Máximo 10 MB por archivo.</p></div>
+                <label className="button button-outline button-small admin-photo-picker">Explorar archivos
+                  <input type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={handleImageSelection} />
+                </label>
+              </div>
+              {vehicleImages.length > 0 && <div className="admin-photo-grid">
+                {vehicleImages.map((image) => <div className="admin-photo-item" key={image.id}>
+                  <img src={image.url} alt={image.altText || 'Fotografía del vehículo'} />
+                  {image.isCover && <span className="admin-photo-cover">Portada</span>}
+                  <button type="button" onClick={() => removeVehicleImage(image)} aria-label="Eliminar fotografía">×</button>
+                </div>)}
+              </div>}
+              {pendingImageFiles.length > 0 && <div className="admin-pending-files"><strong>{pendingImageFiles.length} fotografía(s) listas para subir</strong>
+                {pendingImageFiles.map((file, index) => <div key={file.name + file.lastModified + index}><span>{file.name}</span><button type="button" className="text-action danger-action" onClick={() => setPendingImageFiles((current) => current.filter((_, i) => i !== index))}>Quitar</button></div>)}
+              </div>}
+              {vehicleImages.length === 0 && pendingImageFiles.length === 0 && <p className="admin-photo-empty">Todavía no hay fotografías cargadas.</p>}
+            </section>
             <label className="admin-check"><input type="checkbox" checked={Boolean(form.featured)} onChange={(e) => setForm({ ...form, featured: e.target.checked })} /> Mostrar como vehículo destacado en el inicio</label>
             <button className="button button-primary" type="submit" disabled={isSavingVehicle}>{isSavingVehicle ? 'Guardando...' : 'Guardar vehículo'}</button>
           </form> : vehicles.length === 0 ? <div className="admin-empty"><span>▤</span><h3>Tu inventario está vacío</h3><p>Creá el primer vehículo. Se guardará directamente en la base de datos de Supabase.</p><button className="button button-primary button-small" type="button" onClick={openNew}>+ Cargar primer vehículo</button></div> : <div className="admin-vehicle-list">{vehicles.map((v) => <div className="admin-vehicle-row" key={v.id}><div className="admin-vehicle-symbol">{v.category === 'Moto' ? 'M' : 'V'}</div><div className="admin-vehicle-name"><strong>{v.title}</strong><small>{v.year} · {v.category} · {v.condition}</small></div><span className={`status-pill ${v.status === 'Disponible' ? 'status-ok' : v.status === 'Vendido' ? 'status-danger' : 'status-warn'}`}>{v.status}</span><button className="text-action" onClick={() => openEdit(v)}>Editar</button><button className="text-action danger-action" onClick={() => deleteVehicle(v)}>Eliminar</button></div>)}</div>}
