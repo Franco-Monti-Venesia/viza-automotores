@@ -3,33 +3,58 @@
 import { useState } from 'react';
 import StyledSelect from './styled-select';
 import { STORAGE_KEYS, readStoredList, writeStored } from '@/lib/demo-storage';
+import { createClient } from '@/utils/supabase/client';
 
 export default function LeadForm({ type = 'contact' }) {
   const isAppraisal = type === 'appraisal';
   const [sent, setSent] = useState(false);
   const [error, setError] = useState('');
   const [photoNames, setPhotoNames] = useState([]);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
-  function handleSubmit(event) {
+  async function handleSubmit(event) {
     event.preventDefault();
     setError('');
     const form = event.currentTarget;
     if (!form.reportValidity()) return;
     const data = Object.fromEntries(new FormData(form).entries());
-    const key = isAppraisal ? STORAGE_KEYS.appraisals : STORAGE_KEYS.inquiries;
-    const current = readStoredList(key, []);
-    const record = {
-      id: `${Date.now()}`,
-      createdAt: new Date().toISOString(),
-      status: 'Nueva',
-      ...data,
-      photos: photoNames,
-    };
-    const ok = writeStored(key, [record, ...current]);
-    if (!ok) {
-      setError('No pudimos guardar la solicitud en este navegador. Revisá el espacio disponible e intentá nuevamente.');
-      return;
+
+    if (isAppraisal) {
+      const current = readStoredList(STORAGE_KEYS.appraisals, []);
+      const record = {
+        id: `${Date.now()}`,
+        createdAt: new Date().toISOString(),
+        status: 'Nueva',
+        ...data,
+        photos: photoNames,
+      };
+      const ok = writeStored(STORAGE_KEYS.appraisals, [record, ...current]);
+      if (!ok) {
+        setError('No pudimos guardar la solicitud en este navegador. Revisá el espacio disponible e intentá nuevamente.');
+        return;
+      }
+    } else {
+      setIsSubmitting(true);
+      try {
+        const supabase = createClient();
+        const { error: insertError } = await supabase.from('inquiries').insert({
+          name: String(data.name || '').trim(),
+          phone: String(data.phone || '').trim(),
+          email: String(data.email || '').trim() || null,
+          subject: String(data.subject || '').trim() || null,
+          message: String(data.message || '').trim(),
+          status: 'Nueva',
+        });
+        if (insertError) throw insertError;
+      } catch (submitError) {
+        console.error('Error al enviar consulta a Supabase:', submitError);
+        setError('No pudimos enviar tu consulta en este momento. Revisá tu conexión e intentá nuevamente.');
+        setIsSubmitting(false);
+        return;
+      }
+      setIsSubmitting(false);
     }
+
     setSent(true);
     form.reset();
     setPhotoNames([]);
@@ -41,7 +66,7 @@ export default function LeadForm({ type = 'contact' }) {
         <span className="success-mark">✓</span>
         <h3>{isAppraisal ? '¡Solicitud enviada correctamente!' : '¡Mensaje enviado correctamente!'}</h3>
         <p>{isAppraisal ? 'Recibimos los datos de tu vehículo. El equipo de Viza Automotores podrá revisar tu propuesta.' : 'Gracias por comunicarte con Viza Automotores. Recibimos tu consulta.'}</p>
-        <small>Demostración local: la información quedó guardada en este navegador. La recepción online se activa al conectar Supabase.</small>
+        {!isAppraisal && <small>Tu consulta fue recibida por el equipo de Viza Automotores.</small>}
         <button className="button button-dark" type="button" onClick={() => setSent(false)}>Enviar otra solicitud</button>
       </div>
     );
@@ -85,9 +110,9 @@ export default function LeadForm({ type = 'contact' }) {
       {error && <p className="form-error" role="alert">{error}</p>}
       <div className="form-submit-row">
         <p>Los campos marcados con * son obligatorios.</p>
-        <button className="button button-primary" type="submit">{isAppraisal ? 'Enviar solicitud de tasación' : 'Enviar mensaje'} <span>→</span></button>
+        <button className="button button-primary" type="submit" disabled={isSubmitting}>{isSubmitting ? 'Enviando...' : isAppraisal ? 'Enviar solicitud de tasación' : 'Enviar mensaje'} <span>→</span></button>
       </div>
-      <small className="demo-disclaimer">Versión de demostración: los formularios guardan datos localmente en este navegador, todavía no envían información a la agencia.</small>
+      {isAppraisal && <small className="demo-disclaimer">La solicitud de tasación todavía está en etapa de demostración y se guarda localmente en este navegador.</small>}
     </form>
   );
 }
