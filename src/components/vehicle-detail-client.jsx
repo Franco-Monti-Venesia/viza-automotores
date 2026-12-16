@@ -2,9 +2,8 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { getVehicleImage, formatKilometers } from '@/data/vehicles';
+import { formatKilometers } from '@/data/vehicles';
 import { siteConfig, whatsappUrl } from '@/data/site';
-import { STORAGE_KEYS } from '@/lib/demo-storage';
 
 function Chevron({ direction = 'right' }) {
   return <svg viewBox="0 0 24 24" aria-hidden="true" className={`chevron-icon chevron-${direction}`}><path d="m9 5 7 7-7 7" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" /></svg>;
@@ -14,40 +13,16 @@ export default function VehicleDetailClient({ initialVehicle, slug }) {
   const [vehicle, setVehicle] = useState(initialVehicle);
   const [galleryImages, setGalleryImages] = useState([]);
   const [active, setActive] = useState(0);
-  const [checkedLocal, setCheckedLocal] = useState(Boolean(initialVehicle));
+  const [checkedLocal] = useState(true);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [zoomOrigin, setZoomOrigin] = useState('50% 50%');
 
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEYS.vehicles);
-      if (saved) {
-        const list = JSON.parse(saved);
-        const local = list.find((item) => item.slug === slug);
-        if (local) setVehicle(local);
-      }
-    } catch { /* Se mantiene el vehículo inicial. */ }
-    setCheckedLocal(true);
-  }, [slug]);
-
-  useEffect(() => {
-    if (!vehicle) return undefined;
-    let cancelled = false;
-    const imageCount = Math.max(1, Number(vehicle.imageCount) || 8);
-    const candidates = Array.from({ length: imageCount }, (_, index) => getVehicleImage(vehicle, index + 1));
-    Promise.all(candidates.map((src) => new Promise((resolve) => {
-      const image = new window.Image();
-      image.onload = () => resolve(src);
-      image.onerror = () => resolve(null);
-      image.src = src;
-    }))).then((loaded) => {
-      if (!cancelled) {
-        const available = loaded.filter(Boolean);
-        setGalleryImages(available);
-        setActive(0);
-      }
-    });
-    return () => { cancelled = true; };
+    const urls = vehicle?.images?.length
+      ? vehicle.images.map((image) => image.url)
+      : ['/images/placeholders/vehicle-placeholder.svg'];
+    setGalleryImages(urls);
+    setActive(0);
   }, [vehicle]);
 
   useEffect(() => {
