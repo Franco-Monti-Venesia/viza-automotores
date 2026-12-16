@@ -128,7 +128,7 @@ export default function AdminDemo({ initialAuthenticated = false, displayName = 
         vehicle_id: vehicleId,
         storage_path: storagePath,
         alt_text: (form.brand + ' ' + form.model + ' ' + (form.version || '')).trim(),
-        sort_order: vehicleImages.length + index,
+        sort_order: (vehicleImages.reduce((max, image) => Math.max(max, Number(image.sortOrder) || 0), -1) + 1 + index),
         is_cover: vehicleImages.length === 0 && index === 0,
         mime_type: file.type,
         file_size: file.size,
@@ -139,6 +139,7 @@ export default function AdminDemo({ initialAuthenticated = false, displayName = 
         throw insertError;
       }
       uploaded.push(data);
+      setPendingImageFiles((current) => current.slice(1));
     }
     return uploaded;
   }
