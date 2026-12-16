@@ -6,7 +6,7 @@ export async function getPublicVehicles() {
   const { data, error } = await supabase
     .from('vehicles')
     .select('*, vehicle_images(*)')
-    .neq('status', 'Borrador')
+    .eq('status', 'Disponible')
     .order('created_at', { ascending: false });
 
   if (error) {
@@ -23,7 +23,7 @@ export async function getPublicVehicleBySlug(slug) {
     .from('vehicles')
     .select('*, vehicle_images(*)')
     .eq('slug', slug)
-    .neq('status', 'Borrador')
+    .eq('status', 'Disponible')
     .maybeSingle();
 
   if (error) {
