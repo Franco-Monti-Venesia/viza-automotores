@@ -1,24 +1,16 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import VehicleCard from './vehicle-card';
 import StyledSelect from './styled-select';
-import { initialVehicles } from '@/data/vehicles';
-import { STORAGE_KEYS } from '@/lib/demo-storage';
 
-export default function CatalogClient({ initialQuery = '', initialType = '', initialCondition = '' }) {
-  const [vehicles, setVehicles] = useState(initialVehicles);
+export default function CatalogClient({ vehicles = [], initialQuery = '', initialType = '', initialCondition = '' }) {
   const [query, setQuery] = useState(initialQuery);
   const [category, setCategory] = useState(initialType);
   const [condition, setCondition] = useState(initialCondition);
   const [sort, setSort] = useState('recent');
 
-  useEffect(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEYS.vehicles);
-      if (saved) setVehicles(JSON.parse(saved));
-    } catch { /* Inventario inicial. */ }
-  }, []);
+
 
   const filtered = useMemo(() => {
     let result = vehicles.filter((v) => v.status !== 'Borrador');
