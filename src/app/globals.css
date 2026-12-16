@@ -1224,3 +1224,5 @@ html { scrollbar-color: #c6c9ce #f1f2f3; scrollbar-width: thin; }
 
 
 .admin-photo-make-cover { position: absolute; left: 6px; top: 6px; padding: 5px 7px; border: 0; border-radius: 5px; background: rgba(255,255,255,.94); color: #343a44; font-size: 9px; font-weight: 750; cursor: pointer; }
+
+.admin-photo-make-cover { right: auto; width: auto; height: auto; min-height: 0; }
