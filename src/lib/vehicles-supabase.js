@@ -1,13 +1,40 @@
 // Conversión entre el modelo que usa la interfaz y las columnas de Supabase.
 // La interfaz mantiene camelCase; PostgreSQL usa snake_case.
 
-export function mapVehicleFromSupabase(row) {
+export const VEHICLE_IMAGES_BUCKET = 'vehicle-images';
+
+export function mapVehicleImageFromSupabase(row, supabase) {
+  if (!row) return null;
+
+  const { data } = supabase.storage
+    .from(VEHICLE_IMAGES_BUCKET)
+    .getPublicUrl(row.storage_path);
+
+  return {
+    id: row.id,
+    storagePath: row.storage_path,
+    url: data.publicUrl,
+    altText: row.alt_text || '',
+    sortOrder: row.sort_order ?? 0,
+    isCover: Boolean(row.is_cover),
+    mimeType: row.mime_type || '',
+    fileSize: row.file_size ?? null,
+  };
+}
+
+export function mapVehicleFromSupabase(row, supabase) {
   if (!row) return null;
 
   const title = [row.brand, row.model, row.version]
     .filter(Boolean)
     .join(' ')
     .trim();
+
+  const images = Array.isArray(row.vehicle_images) && supabase
+    ? [...row.vehicle_images]
+        .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0))
+        .map((image) => mapVehicleImageFromSupabase(image, supabase))
+    : [];
 
   return {
     id: row.id,
@@ -33,11 +60,7 @@ export function mapVehicleFromSupabase(row) {
     highlights: Array.isArray(row.highlights) ? row.highlights : [],
     featured: Boolean(row.featured),
     status: row.status,
-    // Las imágenes se conectan en la siguiente etapa mediante vehicle_images
-    // y el bucket vehicle-images. No se inventa una carpeta local.
-    imageFolder: '',
-    imageCount: 0,
-    imageExtension: 'jpg',
+    images,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
