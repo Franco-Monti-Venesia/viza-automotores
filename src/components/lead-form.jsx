@@ -43,7 +43,6 @@ export default function LeadForm({ type = 'contact' }) {
           email: String(data.email || '').trim() || null,
           subject: String(data.subject || '').trim() || null,
           message: String(data.message || '').trim(),
-          status: 'Nueva',
         });
         if (insertError) throw insertError;
       } catch (submitError) {
