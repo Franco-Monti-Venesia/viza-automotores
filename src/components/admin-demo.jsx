@@ -144,6 +144,24 @@ export default function AdminDemo({ initialAuthenticated = false, displayName = 
     return uploaded;
   }
 
+  async function setVehicleCover(image) {
+    const supabase = createClient();
+    const { error: clearError } = await supabase.from('vehicle_images')
+      .update({ is_cover: false }).eq('vehicle_id', editing);
+    if (clearError) {
+      setVehicleLoadError('No pudimos actualizar la portada del vehículo.');
+      return;
+    }
+    const { error: coverError } = await supabase.from('vehicle_images')
+      .update({ is_cover: true }).eq('id', image.id);
+    if (coverError) {
+      setVehicleLoadError('No pudimos establecer esta fotografía como portada.');
+      return;
+    }
+    setVehicleImages((current) => current.map((item) => ({ ...item, isCover: item.id === image.id })));
+    notify('Portada del vehículo actualizada.');
+  }
+
   async function removeVehicleImage(image) {
     if (!window.confirm('¿Eliminar esta fotografía del vehículo?')) return;
     const supabase = createClient();
@@ -523,6 +541,7 @@ export default function AdminDemo({ initialAuthenticated = false, displayName = 
                 {vehicleImages.map((image) => <div className="admin-photo-item" key={image.id}>
                   <img src={image.url} alt={image.altText || 'Fotografía del vehículo'} />
                   {image.isCover && <span className="admin-photo-cover">Portada</span>}
+                  {!image.isCover && <button className="admin-photo-make-cover" type="button" onClick={() => setVehicleCover(image)}>Hacer portada</button>}
                   <button type="button" onClick={() => removeVehicleImage(image)} aria-label="Eliminar fotografía">×</button>
                 </div>)}
               </div>}
