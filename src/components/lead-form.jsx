@@ -2,14 +2,13 @@
 
 import { useState } from 'react';
 import StyledSelect from './styled-select';
-import { STORAGE_KEYS, readStoredList, writeStored } from '@/lib/demo-storage';
 import { createClient } from '@/utils/supabase/client';
 
 export default function LeadForm({ type = 'contact' }) {
   const isAppraisal = type === 'appraisal';
   const [sent, setSent] = useState(false);
   const [error, setError] = useState('');
-  const [photoNames, setPhotoNames] = useState([]);
+  const [photoFiles, setPhotoFiles] = useState([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   async function handleSubmit(event) {
@@ -20,19 +19,24 @@ export default function LeadForm({ type = 'contact' }) {
     const data = Object.fromEntries(new FormData(form).entries());
 
     if (isAppraisal) {
-      const current = readStoredList(STORAGE_KEYS.appraisals, []);
-      const record = {
-        id: `${Date.now()}`,
-        createdAt: new Date().toISOString(),
-        status: 'Nueva',
-        ...data,
-        photos: photoNames,
-      };
-      const ok = writeStored(STORAGE_KEYS.appraisals, [record, ...current]);
-      if (!ok) {
-        setError('No pudimos guardar la solicitud en este navegador. Revisá el espacio disponible e intentá nuevamente.');
+      setIsSubmitting(true);
+      try {
+        const payload = new FormData();
+        Object.entries(data).forEach(([key, value]) => {
+          if (key !== 'photos') payload.append(key, String(value));
+        });
+        photoFiles.forEach((file) => payload.append('photos', file));
+
+        const response = await fetch('/api/appraisals', { method: 'POST', body: payload });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(result.error || 'No pudimos enviar la solicitud.');
+      } catch (submitError) {
+        console.error('Error al enviar tasación:', submitError);
+        setError(submitError.message || 'No pudimos enviar la solicitud en este momento. Revisá tu conexión e intentá nuevamente.');
+        setIsSubmitting(false);
         return;
       }
+      setIsSubmitting(false);
     } else {
       setIsSubmitting(true);
       try {
@@ -56,7 +60,7 @@ export default function LeadForm({ type = 'contact' }) {
 
     setSent(true);
     form.reset();
-    setPhotoNames([]);
+    setPhotoFiles([]);
   }
 
   if (sent) {
@@ -84,8 +88,9 @@ export default function LeadForm({ type = 'contact' }) {
             <label className="field"><span>Modelo y versión *</span><input name="model" required placeholder="Ej. Focus SE Plus" /></label>
             <label className="field"><span>Año *</span><input name="year" required inputMode="numeric" pattern="[0-9]{4}" placeholder="Ej. 2019" /></label>
             <label className="field"><span>Kilometraje</span><input name="kilometers" inputMode="numeric" placeholder="Ej. 85000" /></label>
-            <label className="field"><span>Estado general</span><StyledSelect name="condition" className="styled-select-field" defaultValue="" placeholder="Seleccionar" options={['Excelente', 'Muy bueno', 'Bueno', 'Con detalles']} /></label>
-            <label className="field"><span>Precio pretendido (opcional)</span><input name="expectedPrice" placeholder="Ej. USD 15.000" /></label>
+            <label className="field"><span>Condición</span><StyledSelect name="condition" className="styled-select-field" defaultValue="" placeholder="Seleccionar" options={['Usado', 'Nuevo']} /></label>
+            <label className="field"><span>Precio pretendido (opcional)</span><input name="expected_price" type="number" min="0" step="0.01" inputMode="decimal" placeholder="Ej. 15000000" /></label>
+            <label className="field"><span>Moneda</span><StyledSelect name="expected_currency" className="styled-select-field" defaultValue="ARS" placeholder="Seleccionar" options={[{ value: 'ARS', label: 'Pesos argentinos (ARS)' }, { value: 'USD', label: 'Dólares (USD)' }]} /></label>
           </>
         ) : (
           <label className="field"><span>Asunto *</span><StyledSelect name="subject" required className="styled-select-field" defaultValue="" placeholder="Seleccionar motivo" options={['Consulta por un vehículo', 'Financiación', 'Permuta', 'Otro']} /></label>
@@ -96,13 +101,17 @@ export default function LeadForm({ type = 'contact' }) {
             <span>Fotografías del vehículo</span>
             <input type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={(event) => {
               const files = Array.from(event.target.files || []);
-              if (files.length > 8) { setError('Podés seleccionar hasta 8 fotografías.'); event.target.value = ''; setPhotoNames([]); return; }
-              const tooLarge = files.some((file) => file.size > 8 * 1024 * 1024);
-              if (tooLarge) { setError('Cada fotografía debe pesar como máximo 8 MB.'); event.target.value = ''; setPhotoNames([]); return; }
-              setError(''); setPhotoNames(files.map((file) => file.name));
+              if (files.length > 8) { setError('Podés seleccionar hasta 8 fotografías.'); event.target.value = ''; setPhotoFiles([]); return; }
+              const invalidType = files.some((file) => !['image/jpeg', 'image/png', 'image/webp'].includes(file.type));
+              if (invalidType) { setError('Las fotografías deben estar en formato JPG, PNG o WEBP.'); event.target.value = ''; setPhotoFiles([]); return; }
+              const tooLarge = files.some((file) => file.size <= 0 || file.size > 8 * 1024 * 1024);
+              if (tooLarge) { setError('Cada fotografía debe pesar como máximo 8 MB.'); event.target.value = ''; setPhotoFiles([]); return; }
+              const totalSize = files.reduce((total, file) => total + file.size, 0);
+              if (totalSize > 25 * 1024 * 1024) { setError('El peso total de las fotografías no puede superar los 25 MB.'); event.target.value = ''; setPhotoFiles([]); return; }
+              setError(''); setPhotoFiles(files);
             }} />
-            <small>Hasta 8 imágenes. En esta versión demo se guardan los nombres; la subida real se conectará a Supabase Storage.</small>
-            {photoNames.length > 0 && <small className="file-list">Seleccionadas: {photoNames.join(', ')}</small>}
+            <small>Hasta 8 imágenes JPG, PNG o WEBP. Máximo 8 MB por imagen y 25 MB en total.</small>
+            {photoFiles.length > 0 && <small className="file-list">Seleccionadas: {photoFiles.map((file) => file.name).join(', ')}</small>}
           </label>
         )}
       </div>
@@ -111,7 +120,7 @@ export default function LeadForm({ type = 'contact' }) {
         <p>Los campos marcados con * son obligatorios.</p>
         <button className="button button-primary" type="submit" disabled={isSubmitting}>{isSubmitting ? 'Enviando...' : isAppraisal ? 'Enviar solicitud de tasación' : 'Enviar mensaje'} <span>→</span></button>
       </div>
-      {isAppraisal && <small className="demo-disclaimer">La solicitud de tasación todavía está en etapa de demostración y se guarda localmente en este navegador.</small>}
+      
     </form>
   );
 }
