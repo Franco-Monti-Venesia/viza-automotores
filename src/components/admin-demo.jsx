@@ -52,13 +52,16 @@ export default function AdminDemo({ initialAuthenticated = false, displayName = 
   const [isUpdatingInquiry, setIsUpdatingInquiry] = useState(false);
   const [deletingInquiryId, setDeletingInquiryId] = useState(null);
   const [appraisals, setAppraisals] = useState([]);
+  const [isLoadingAppraisals, setIsLoadingAppraisals] = useState(false);
+  const [appraisalLoadError, setAppraisalLoadError] = useState('');
+  const [isUpdatingAppraisal, setIsUpdatingAppraisal] = useState(false);
+  const [deletingAppraisalId, setDeletingAppraisalId] = useState(null);
   const [settings, setSettings] = useState({ agencyName: 'Viza Automotores', phone: '3467 439967', accent: '#d72d3b', theme: 'claro' });
   const [editing, setEditing] = useState(null);
   const [form, setForm] = useState(blankVehicle);
   const [savedMessage, setSavedMessage] = useState('');
 
   useEffect(() => {
-    setAppraisals(readStoredList(STORAGE_KEYS.appraisals, []));
     const currentSettings = readStoredList(STORAGE_KEYS.settings, null);
     if (currentSettings && !Array.isArray(currentSettings)) setSettings(currentSettings);
   }, []);
@@ -128,6 +131,47 @@ export default function AdminDemo({ initialAuthenticated = false, displayName = 
     }
 
     loadInquiries();
+    return () => { cancelled = true; };
+  }, [authenticated]);
+
+  useEffect(() => {
+    if (!authenticated) {
+      setAppraisals([]);
+      return undefined;
+    }
+    let cancelled = false;
+    async function loadAppraisals() {
+      setIsLoadingAppraisals(true);
+      setAppraisalLoadError('');
+      try {
+        const supabase = createClient();
+        const { data, error } = await supabase.from('appraisals')
+          .select('*, appraisal_images(*)')
+          .order('created_at', { ascending: false });
+        if (error) throw error;
+        const rows = await Promise.all((data || []).map(async (item) => {
+          const images = await Promise.all((item.appraisal_images || [])
+            .sort((a, b) => a.sort_order - b.sort_order)
+            .map(async (photo) => {
+              const { data: signed, error: signedError } = await supabase.storage
+                .from('appraisal-images').createSignedUrl(photo.storage_path, 3600);
+              if (signedError) {
+                console.error('No se pudo generar el enlace de una foto de tasación:', signedError);
+                return { ...photo, signedUrl: null };
+              }
+              return { ...photo, signedUrl: signed.signedUrl };
+            }));
+          return { ...item, images };
+        }));
+        if (!cancelled) setAppraisals(rows);
+      } catch (error) {
+        console.error('Error al cargar tasaciones desde Supabase:', error);
+        if (!cancelled) setAppraisalLoadError('No pudimos cargar las tasaciones desde Supabase. Verificá la conexión y los permisos de administrador.');
+      } finally {
+        if (!cancelled) setIsLoadingAppraisals(false);
+      }
+    }
+    loadAppraisals();
     return () => { cancelled = true; };
   }, [authenticated]);
 
@@ -343,6 +387,24 @@ export default function AdminDemo({ initialAuthenticated = false, displayName = 
   }
 
   async function updateLeadStatus(item, status, isInquiry) {
+    if (!isInquiry) {
+      setIsUpdatingAppraisal(true);
+      setAppraisalLoadError('');
+      try {
+        const supabase = createClient();
+        const { error } = await supabase.from('appraisals').update({ status }).eq('id', item.id);
+        if (error) throw error;
+        setAppraisals((current) => current.map((entry) => entry.id === item.id ? { ...entry, status } : entry));
+        notify('Estado de la tasación actualizado.');
+      } catch (error) {
+        console.error('Error al actualizar tasación:', error);
+        setAppraisalLoadError('No pudimos actualizar el estado de la tasación. Revisá los permisos e intentá nuevamente.');
+      } finally {
+        setIsUpdatingAppraisal(false);
+      }
+      return;
+    }
+
     if (isInquiry) {
       setIsUpdatingInquiry(true);
       setInquiryLoadError('');
@@ -361,10 +423,37 @@ export default function AdminDemo({ initialAuthenticated = false, displayName = 
       return;
     }
 
-    const next = appraisals.map((entry) => entry.id === item.id ? { ...entry, status } : entry);
-    setAppraisals(next);
-    writeStored(STORAGE_KEYS.appraisals, next);
   }
+
+  async function deleteAppraisal(item) {
+    if (!window.confirm('¿Eliminar esta solicitud de tasación y todas sus fotografías? Esta acción no se puede deshacer.')) return;
+    setDeletingAppraisalId(item.id);
+    setAppraisalLoadError('');
+    try {
+      const supabase = createClient();
+      const { data: images, error: imagesError } = await supabase.from('appraisal_images')
+        .select('id, storage_path').eq('appraisal_id', item.id);
+      if (imagesError) throw imagesError;
+      if (images?.length) {
+        const { error: storageError } = await supabase.storage.from('appraisal-images')
+          .remove(images.map((photo) => photo.storage_path));
+        if (storageError) throw storageError;
+        const { error: rowsError } = await supabase.from('appraisal_images')
+          .delete().eq('appraisal_id', item.id);
+        if (rowsError) throw rowsError;
+      }
+      const { error } = await supabase.from('appraisals').delete().eq('id', item.id);
+      if (error) throw error;
+      setAppraisals((current) => current.filter((entry) => entry.id !== item.id));
+      notify('Tasación y fotografías eliminadas correctamente.');
+    } catch (error) {
+      console.error('Error al eliminar tasación:', error);
+      setAppraisalLoadError('No pudimos eliminar la tasación y sus fotografías. Revisá los permisos e intentá nuevamente.');
+    } finally {
+      setDeletingAppraisalId(null);
+    }
+  }
+
   function saveSettings(event) {
     event.preventDefault(); writeStored(STORAGE_KEYS.settings, settings); notify('Configuración demo guardada en este navegador.');
   }
@@ -584,7 +673,7 @@ export default function AdminDemo({ initialAuthenticated = false, displayName = 
             </button>
           </div>
         </header>
-        <div className="admin-warning"><strong>Autenticación activa:</strong> el acceso al panel se valida con Supabase Auth y el perfil administrador. El inventario y las consultas se administran desde Supabase. Las tasaciones y la configuración siguen pendientes de conexión.</div>
+        <div className="admin-warning"><strong>Autenticación activa:</strong> el acceso al panel se valida con Supabase Auth y el perfil administrador. El inventario, las consultas y las tasaciones se administran desde Supabase. La configuración sigue pendiente de conexión.</div>
         {savedMessage && <div className="admin-toast" role="status">✓ {savedMessage}</div>}
 
         {tab === 'resumen' && <>
@@ -592,7 +681,7 @@ export default function AdminDemo({ initialAuthenticated = false, displayName = 
             <div className="admin-stat"><small>Vehículos cargados</small><strong>{vehicles.length}</strong><span>En el inventario demo</span></div>
             <div className="admin-stat"><small>Disponibles</small><strong>{available}</strong><span>Publicaciones activas</span></div>
             <div className="admin-stat"><small>Consultas recibidas</small><strong>{inquiries.length}</strong><span>Guardadas en Supabase</span></div>
-            <div className="admin-stat"><small>Solicitudes de tasación</small><strong>{appraisals.length}</strong><span>Datos locales provisionales</span></div>
+            <div className="admin-stat"><small>Solicitudes de tasación</small><strong>{appraisals.length}</strong><span>Guardadas en Supabase</span></div>
           </div>
           <div className="admin-panel-card"><div className="admin-card-heading"><div><h2>Últimos vehículos</h2><p>Un vistazo al inventario actual</p></div><button className="button button-primary button-small" onClick={() => { setTab('vehiculos'); openNew(); }}>+ Cargar vehículo</button></div>
             <div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>Vehículo</th><th>Año</th><th>Estado</th><th>Precio</th><th></th></tr></thead><tbody>{vehicles.slice(0, 5).map((v) => <tr key={v.id}><td><strong>{v.title}</strong><small>{v.category} · {v.condition}</small></td><td>{v.year}</td><td><span className={`status-pill ${v.status === 'Disponible' ? 'status-ok' : v.status === 'Vendido' ? 'status-danger' : 'status-warn'}`}>{v.status}</span></td><td>Consultar</td><td><button className="text-action" onClick={() => { setTab('vehiculos'); openEdit(v); }}>Editar</button></td></tr>)}</tbody></table></div>
@@ -646,9 +735,10 @@ export default function AdminDemo({ initialAuthenticated = false, displayName = 
           </form> : vehicles.length === 0 ? <div className="admin-empty"><span>▤</span><h3>Tu inventario está vacío</h3><p>Creá el primer vehículo. Se guardará directamente en la base de datos de Supabase.</p><button className="button button-primary button-small" type="button" onClick={openNew}>+ Cargar primer vehículo</button></div> : <div className="admin-vehicle-list">{vehicles.map((v) => <div className="admin-vehicle-row" key={v.id}><div className="admin-vehicle-symbol">{v.category === 'Moto' ? 'M' : 'V'}</div><div className="admin-vehicle-name"><strong>{v.title}</strong><small>{v.year} · {v.category} · {v.condition}</small></div><span className={`status-pill ${v.status === 'Disponible' ? 'status-ok' : v.status === 'Vendido' ? 'status-danger' : 'status-warn'}`}>{v.status}</span><button className="text-action" onClick={() => openEdit(v)}>Editar</button><button className="text-action danger-action" onClick={() => deleteVehicle(v)}>Eliminar</button></div>)}</div>}
         </div>}
 
-        {(tab === 'consultas' || tab === 'tasaciones') && <div className="admin-panel-card"><div className="admin-card-heading"><div><h2>{tab === 'consultas' ? 'Consultas de compradores' : 'Solicitudes de tasación'}</h2><p>{tab === 'consultas' ? 'Consultas recibidas y almacenadas de forma segura en Supabase.' : 'Las solicitudes de tasación todavía utilizan datos locales de demostración.'}</p></div><span className="admin-count">{tab === 'consultas' ? inquiries.length : appraisals.length} registros</span></div>
+        {(tab === 'consultas' || tab === 'tasaciones') && <div className="admin-panel-card"><div className="admin-card-heading"><div><h2>{tab === 'consultas' ? 'Consultas de compradores' : 'Solicitudes de tasación'}</h2><p>{tab === 'consultas' ? 'Consultas recibidas y almacenadas de forma segura en Supabase.' : 'Solicitudes recibidas con sus datos y fotografías almacenados en Supabase.'}</p></div><span className="admin-count">{tab === 'consultas' ? inquiries.length : appraisals.length} registros</span></div>
           {tab === 'consultas' && inquiryLoadError && <p className="admin-login-error" role="alert">{inquiryLoadError}</p>}
-          {tab === 'consultas' && isLoadingInquiries ? <div className="admin-empty"><h3>Cargando consultas...</h3><p>Estamos recuperando las consultas guardadas en Supabase.</p></div> : (tab === 'consultas' ? inquiries : appraisals).length === 0 ? <div className="admin-empty"><span>✉</span><h3>Todavía no hay solicitudes</h3><p>{tab === 'consultas' ? 'Cuando alguien envíe una consulta desde el sitio, aparecerá acá.' : 'Las solicitudes de tasación aparecerán acá cuando se conecte esa funcionalidad.'}</p></div> : <div className="admin-lead-list">{(tab === 'consultas' ? inquiries : appraisals).map((item) => <article className="admin-lead" key={item.id}><div className="lead-topline"><strong>{item.name}</strong><span>Recibida: {formatDateTime(item.created_at || item.createdAt)}</span></div><p><b>{tab === 'consultas' ? (item.subject || 'Consulta general') : `${item.brand} ${item.model} ${item.year}`}</b> · {item.phone}</p>{tab === 'consultas' && item.vehicle_id && <p><b>Vehículo:</b> {vehicles.find((vehicle) => vehicle.id === item.vehicle_id)?.title || 'Vehículo asociado'}</p>}<p>{item.message}</p>{item.photos?.length > 0 && <small>Archivos seleccionados: {item.photos.join(', ')}</small>}<div className="lead-bottom"><span className="status-pill status-warn">{item.status || 'Nueva'}</span><StyledSelect className="styled-select-compact" value={item.status || 'Nueva'} onChange={(next) => updateLeadStatus(item, next, tab === 'consultas')} disabled={tab === 'consultas' && isUpdatingInquiry} options={['Nueva', 'En revisión', 'Contactado', 'Finalizada']} /><a href={`https://wa.me/${String(item.phone || '').replace(/\D/g, '')}`} target="_blank" rel="noreferrer" className="text-action">Contactar ↗</a>{tab === 'consultas' && <button type="button" className="text-action danger-action" onClick={() => deleteInquiry(item)} disabled={deletingInquiryId === item.id || isUpdatingInquiry}>{deletingInquiryId === item.id ? 'Eliminando...' : 'Eliminar'}</button>}</div></article>)}</div>}
+          {tab === 'tasaciones' && appraisalLoadError && <p className="admin-login-error" role="alert">{appraisalLoadError}</p>}
+          {((tab === 'consultas' && isLoadingInquiries) || (tab === 'tasaciones' && isLoadingAppraisals)) ? <div className="admin-empty"><h3>Cargando {tab === 'consultas' ? 'consultas' : 'tasaciones'}...</h3><p>Estamos recuperando los registros guardados en Supabase.</p></div> : (tab === 'consultas' ? inquiries : appraisals).length === 0 ? <div className="admin-empty"><span>✉</span><h3>Todavía no hay solicitudes</h3><p>{tab === 'consultas' ? 'Cuando alguien envíe una consulta desde el sitio, aparecerá acá.' : 'Cuando alguien envíe una solicitud de tasación desde el sitio, aparecerá acá.'}</p></div> : <div className="admin-lead-list">{(tab === 'consultas' ? inquiries : appraisals).map((item) => <article className="admin-lead" key={item.id}><div className="lead-topline"><strong>{item.name}</strong><span>Recibida: {formatDateTime(item.created_at || item.createdAt)}</span></div><p><b>{tab === 'consultas' ? (item.subject || 'Consulta general') : `${item.category} · ${item.brand} ${item.model} ${item.year}`}</b> · {item.phone}</p>{tab === 'consultas' && item.vehicle_id && <p><b>Vehículo:</b> {vehicles.find((vehicle) => vehicle.id === item.vehicle_id)?.title || 'Vehículo asociado'}</p>}{tab === 'tasaciones' && <><p><b>Kilómetros:</b> {item.kilometers == null ? 'No informado' : Number(item.kilometers).toLocaleString('es-AR') + ' km'} · <b>Condición:</b> {item.condition || 'No informada'}</p><p><b>Precio pretendido:</b> {item.expected_price == null ? 'No informado' : new Intl.NumberFormat('es-AR', { style: 'currency', currency: item.expected_currency || 'ARS', maximumFractionDigits: 0 }).format(item.expected_price)}</p>{item.email && <p><b>Email:</b> {item.email}</p>}</>}{item.message && <p>{item.message}</p>}{tab === 'tasaciones' && item.images?.length > 0 && <div className="admin-photo-grid">{item.images.map((photo) => photo.signedUrl ? <a className="admin-photo-item" href={photo.signedUrl} target="_blank" rel="noreferrer" key={photo.id}><img src={photo.signedUrl} alt="Fotografía enviada para tasación" /></a> : <small key={photo.id}>No se pudo cargar una fotografía.</small>)}</div>}{tab === 'consultas' && item.photos?.length > 0 && <small>Archivos seleccionados: {item.photos.join(', ')}</small>}<div className="lead-bottom"><span className="status-pill status-warn">{item.status || 'Nueva'}</span><StyledSelect className="styled-select-compact" value={item.status || 'Nueva'} onChange={(next) => updateLeadStatus(item, next, tab === 'consultas')} disabled={(tab === 'consultas' && isUpdatingInquiry) || (tab === 'tasaciones' && isUpdatingAppraisal)} options={['Nueva', 'En revisión', 'Contactado', 'Finalizada']} /><a href={`https://wa.me/${String(item.phone || '').replace(/\D/g, '')}`} target="_blank" rel="noreferrer" className="text-action">Contactar ↗</a>{tab === 'consultas' && <button type="button" className="text-action danger-action" onClick={() => deleteInquiry(item)} disabled={deletingInquiryId === item.id || isUpdatingInquiry}>{deletingInquiryId === item.id ? 'Eliminando...' : 'Eliminar'}</button>}{tab === 'tasaciones' && <button type="button" className="text-action danger-action" onClick={() => deleteAppraisal(item)} disabled={deletingAppraisalId === item.id || isUpdatingAppraisal}>{deletingAppraisalId === item.id ? 'Eliminando...' : 'Eliminar'}</button>}</div></article>)}</div>}
         </div>}
 
         {tab === 'configuracion' && <div className="admin-panel-card"><div className="admin-card-heading"><div><h2>Configuración de la agencia</h2><p>Opciones visuales básicas. La conexión con Supabase se realizará en una próxima etapa.</p></div></div><form className="admin-edit-form" onSubmit={saveSettings}><div className="form-grid admin-form-grid"><label className="field"><span>Nombre de la agencia</span><input value={settings.agencyName} onChange={(e) => setSettings({ ...settings, agencyName: e.target.value })} /></label><label className="field"><span>Teléfono</span><input value={settings.phone} onChange={(e) => setSettings({ ...settings, phone: e.target.value })} /></label><label className="field"><span>Color principal</span><input type="color" value={settings.accent} onChange={(e) => setSettings({ ...settings, accent: e.target.value })} /></label><label className="field"><span>Modo visual</span><StyledSelect className="styled-select-field" value={settings.theme} onChange={(next) => setSettings({ ...settings, theme: next })} options={[{ value: 'claro', label: 'Claro' }, { value: 'oscuro', label: 'Oscuro' }]} /></label></div><p className="demo-disclaimer">En esta versión se guarda la configuración en el navegador, pero aún no modifica la web pública. La personalización real se conectará a Supabase más adelante.</p><button className="button button-primary" type="submit">Guardar configuración</button></form></div>}
