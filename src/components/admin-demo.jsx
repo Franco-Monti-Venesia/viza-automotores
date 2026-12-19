@@ -16,6 +16,17 @@ const blankVehicle = {
   shortDescription: '', highlights: [], featured: false, status: 'Disponible', imageFolder: '/images/vehiculos/nuevo-vehiculo', imageCount: 8, imageExtension: 'jpg',
 };
 
+function formatDateTime(value) {
+  if (!value) return 'Fecha no disponible';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return 'Fecha no disponible';
+  return new Intl.DateTimeFormat('es-AR', {
+    dateStyle: 'short',
+    timeStyle: 'short',
+    timeZone: 'America/Argentina/Buenos_Aires',
+  }).format(date);
+}
+
 function makeSlug(value) {
   return value.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
 }
@@ -39,6 +50,7 @@ export default function AdminDemo({ initialAuthenticated = false, displayName = 
   const [isLoadingInquiries, setIsLoadingInquiries] = useState(false);
   const [inquiryLoadError, setInquiryLoadError] = useState('');
   const [isUpdatingInquiry, setIsUpdatingInquiry] = useState(false);
+  const [deletingInquiryId, setDeletingInquiryId] = useState(null);
   const [appraisals, setAppraisals] = useState([]);
   const [settings, setSettings] = useState({ agencyName: 'Viza Automotores', phone: '3467 439967', accent: '#d72d3b', theme: 'claro' });
   const [editing, setEditing] = useState(null);
@@ -309,6 +321,24 @@ export default function AdminDemo({ initialAuthenticated = false, displayName = 
     } catch (error) {
       console.error('Error al eliminar vehículo:', error);
       setVehicleLoadError('No pudimos eliminar el vehículo y sus fotografías. Revisá los permisos e intentá nuevamente.');
+    }
+  }
+
+  async function deleteInquiry(item) {
+    if (!window.confirm('¿Eliminar esta consulta de forma permanente? Esta acción no se puede deshacer.')) return;
+    setDeletingInquiryId(item.id);
+    setInquiryLoadError('');
+    try {
+      const supabase = createClient();
+      const { error } = await supabase.from('inquiries').delete().eq('id', item.id);
+      if (error) throw error;
+      setInquiries((current) => current.filter((entry) => entry.id !== item.id));
+      notify('Consulta eliminada correctamente.');
+    } catch (error) {
+      console.error('Error al eliminar consulta:', error);
+      setInquiryLoadError('No pudimos eliminar la consulta. Verificá los permisos de administrador e intentá nuevamente.');
+    } finally {
+      setDeletingInquiryId(null);
     }
   }
 
@@ -618,7 +648,7 @@ export default function AdminDemo({ initialAuthenticated = false, displayName = 
 
         {(tab === 'consultas' || tab === 'tasaciones') && <div className="admin-panel-card"><div className="admin-card-heading"><div><h2>{tab === 'consultas' ? 'Consultas de compradores' : 'Solicitudes de tasación'}</h2><p>{tab === 'consultas' ? 'Consultas recibidas y almacenadas de forma segura en Supabase.' : 'Las solicitudes de tasación todavía utilizan datos locales de demostración.'}</p></div><span className="admin-count">{tab === 'consultas' ? inquiries.length : appraisals.length} registros</span></div>
           {tab === 'consultas' && inquiryLoadError && <p className="admin-login-error" role="alert">{inquiryLoadError}</p>}
-          {tab === 'consultas' && isLoadingInquiries ? <div className="admin-empty"><h3>Cargando consultas...</h3><p>Estamos recuperando las consultas guardadas en Supabase.</p></div> : (tab === 'consultas' ? inquiries : appraisals).length === 0 ? <div className="admin-empty"><span>✉</span><h3>Todavía no hay solicitudes</h3><p>{tab === 'consultas' ? 'Cuando alguien envíe una consulta desde el sitio, aparecerá acá.' : 'Las solicitudes de tasación aparecerán acá cuando se conecte esa funcionalidad.'}</p></div> : <div className="admin-lead-list">{(tab === 'consultas' ? inquiries : appraisals).map((item) => <article className="admin-lead" key={item.id}><div className="lead-topline"><strong>{item.name}</strong><span>{new Date(item.created_at || item.createdAt).toLocaleString('es-AR')}</span></div><p><b>{tab === 'consultas' ? (item.subject || 'Consulta general') : `${item.brand} ${item.model} ${item.year}`}</b> · {item.phone}</p>{tab === 'consultas' && item.vehicle_id && <p><b>Vehículo:</b> {vehicles.find((vehicle) => vehicle.id === item.vehicle_id)?.title || 'Vehículo asociado'}</p>}<p>{item.message}</p>{item.photos?.length > 0 && <small>Archivos seleccionados: {item.photos.join(', ')}</small>}<div className="lead-bottom"><span className="status-pill status-warn">{item.status || 'Nueva'}</span><StyledSelect className="styled-select-compact" value={item.status || 'Nueva'} onChange={(next) => updateLeadStatus(item, next, tab === 'consultas')} disabled={tab === 'consultas' && isUpdatingInquiry} options={['Nueva', 'En revisión', 'Contactado', 'Finalizada']} /><a href={`https://wa.me/${String(item.phone || '').replace(/\D/g, '')}`} target="_blank" rel="noreferrer" className="text-action">Contactar ↗</a></div></article>)}</div>}
+          {tab === 'consultas' && isLoadingInquiries ? <div className="admin-empty"><h3>Cargando consultas...</h3><p>Estamos recuperando las consultas guardadas en Supabase.</p></div> : (tab === 'consultas' ? inquiries : appraisals).length === 0 ? <div className="admin-empty"><span>✉</span><h3>Todavía no hay solicitudes</h3><p>{tab === 'consultas' ? 'Cuando alguien envíe una consulta desde el sitio, aparecerá acá.' : 'Las solicitudes de tasación aparecerán acá cuando se conecte esa funcionalidad.'}</p></div> : <div className="admin-lead-list">{(tab === 'consultas' ? inquiries : appraisals).map((item) => <article className="admin-lead" key={item.id}><div className="lead-topline"><strong>{item.name}</strong><span>Recibida: {formatDateTime(item.created_at || item.createdAt)}</span></div><p><b>{tab === 'consultas' ? (item.subject || 'Consulta general') : `${item.brand} ${item.model} ${item.year}`}</b> · {item.phone}</p>{tab === 'consultas' && item.vehicle_id && <p><b>Vehículo:</b> {vehicles.find((vehicle) => vehicle.id === item.vehicle_id)?.title || 'Vehículo asociado'}</p>}<p>{item.message}</p>{item.photos?.length > 0 && <small>Archivos seleccionados: {item.photos.join(', ')}</small>}<div className="lead-bottom"><span className="status-pill status-warn">{item.status || 'Nueva'}</span><StyledSelect className="styled-select-compact" value={item.status || 'Nueva'} onChange={(next) => updateLeadStatus(item, next, tab === 'consultas')} disabled={tab === 'consultas' && isUpdatingInquiry} options={['Nueva', 'En revisión', 'Contactado', 'Finalizada']} /><a href={`https://wa.me/${String(item.phone || '').replace(/\D/g, '')}`} target="_blank" rel="noreferrer" className="text-action">Contactar ↗</a>{tab === 'consultas' && <button type="button" className="text-action danger-action" onClick={() => deleteInquiry(item)} disabled={deletingInquiryId === item.id || isUpdatingInquiry}>{deletingInquiryId === item.id ? 'Eliminando...' : 'Eliminar'}</button>}</div></article>)}</div>}
         </div>}
 
         {tab === 'configuracion' && <div className="admin-panel-card"><div className="admin-card-heading"><div><h2>Configuración de la agencia</h2><p>Opciones visuales básicas. La conexión con Supabase se realizará en una próxima etapa.</p></div></div><form className="admin-edit-form" onSubmit={saveSettings}><div className="form-grid admin-form-grid"><label className="field"><span>Nombre de la agencia</span><input value={settings.agencyName} onChange={(e) => setSettings({ ...settings, agencyName: e.target.value })} /></label><label className="field"><span>Teléfono</span><input value={settings.phone} onChange={(e) => setSettings({ ...settings, phone: e.target.value })} /></label><label className="field"><span>Color principal</span><input type="color" value={settings.accent} onChange={(e) => setSettings({ ...settings, accent: e.target.value })} /></label><label className="field"><span>Modo visual</span><StyledSelect className="styled-select-field" value={settings.theme} onChange={(next) => setSettings({ ...settings, theme: next })} options={[{ value: 'claro', label: 'Claro' }, { value: 'oscuro', label: 'Oscuro' }]} /></label></div><p className="demo-disclaimer">En esta versión se guarda la configuración en el navegador, pero aún no modifica la web pública. La personalización real se conectará a Supabase más adelante.</p><button className="button button-primary" type="submit">Guardar configuración</button></form></div>}
